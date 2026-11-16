@@ -12,6 +12,11 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 type PeerError = Box<dyn Error + Send + Sync>;
+const EXPECTED_TAGS: [&str; 2] = ["alpha", "beta"];
+
+fn expected_tags() -> Vec<String> {
+    EXPECTED_TAGS.iter().map(|tag| (*tag).to_owned()).collect()
+}
 
 enum PeerRole {
     Server,
@@ -57,6 +62,7 @@ where
         || message.filter.sequence != "ACGT"
         || message.filter.range.top_k != 5
         || !message.filter.range.active
+        || message.tags != expected_tags()
         || message
             .details
             .as_ref()
@@ -68,6 +74,7 @@ where
     let waiting = session
         .send_result(messages::Result {
             id: message.id,
+            tags: expected_tags(),
             payload: messages::ResultPayload {
                 summary: "matched".to_owned(),
                 matches: 3,
@@ -88,6 +95,7 @@ async fn run_client(port: u16) -> Result<(), PeerError> {
     let waiting = session
         .send_query(messages::Query {
             id: "q1".to_owned(),
+            tags: expected_tags(),
             filter: messages::QueryFilter {
                 sequence: "ACGT".to_owned(),
                 range: messages::QueryFilterRange {
@@ -106,7 +114,11 @@ async fn run_client(port: u16) -> Result<(), PeerError> {
     let cueflow_websocket_check::ReceiveOutcome::Message { message, session } = result else {
         return Err("client received Close before Result".into());
     };
-    if message.id != "q1" || message.payload.summary != "matched" || message.payload.matches != 3 {
+    if message.id != "q1"
+        || message.tags != expected_tags()
+        || message.payload.summary != "matched"
+        || message.payload.matches != 3
+    {
         return Err("client received an unexpected Result".into());
     }
     session.close().await.map_err(protocol_failure)?;
@@ -155,6 +167,7 @@ async fn run_abnormal_client(port: u16) -> Result<(), PeerError> {
     let waiting = session
         .send_query(messages::Query {
             id: "q1".to_owned(),
+            tags: Vec::new(),
             filter: messages::QueryFilter {
                 sequence: "ACGT".to_owned(),
                 range: messages::QueryFilterRange {

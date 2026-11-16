@@ -4,9 +4,13 @@ use cueflow_list_check::messages;
 
 #[test]
 fn variable_length_string_lists_are_typed() {
+    let absent: messages::Query = serde_json::from_value(serde_json::json!({})).unwrap();
+    absent.validate().unwrap();
+    assert_eq!(absent.tags, Vec::<String>::new());
+
     let empty: messages::Query = serde_json::from_value(serde_json::json!({"tags": []})).unwrap();
     empty.validate().unwrap();
-    assert_eq!(empty.tags, Some(Vec::new()));
+    assert_eq!(empty.tags, Vec::<String>::new());
     assert!(empty.notes.is_none());
 
     let populated: messages::Query = serde_json::from_value(serde_json::json!({
@@ -14,10 +18,7 @@ fn variable_length_string_lists_are_typed() {
     }))
     .unwrap();
     populated.validate().unwrap();
-    assert_eq!(
-        populated.tags,
-        Some(vec!["alpha".to_owned(), "beta".to_owned()])
-    );
+    assert_eq!(populated.tags, vec!["alpha".to_owned(), "beta".to_owned()]);
     assert_eq!(populated.notes, Some(Vec::new()));
 }
 
@@ -25,7 +26,7 @@ fn variable_length_string_lists_are_typed() {
 fn list_elements_obey_cue_constraints() {
     for values in [vec![""], vec!["HasUpper"], vec!["has-dash"]] {
         let message = messages::Query {
-            tags: Some(values.iter().map(|value| (*value).to_owned()).collect()),
+            tags: values.iter().map(|value| (*value).to_owned()).collect(),
             notes: None,
         };
         assert!(message.validate().is_err());

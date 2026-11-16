@@ -19,6 +19,7 @@ import flow "github.com/jcfangc/cue-flow:cueflow"
 
 #Query: {
 	id:      string & !=""
+	tags:    [...(string & !="" & =~"^[a-z]+$")]
 	filter:  #QueryFilter
 	details?: #QueryDetails
 }
@@ -30,6 +31,7 @@ import flow "github.com/jcfangc/cue-flow:cueflow"
 
 #Result: {
 	id:      string & !=""
+	tags:    [...(string & !="" & =~"^[a-z]+$")]
 	payload: #ResultPayload
 }
 

@@ -16,6 +16,7 @@ import generated as api
 
 LOOPBACK = "127.0.0.1"
 PROCESS_TIMEOUT_SECONDS = 30
+EXPECTED_TAGS = ["alpha", "beta"]
 
 
 class PeerRole(Enum):
@@ -35,12 +36,17 @@ async def serve_session(websocket: Connection) -> None:
         or query.message.filter.sequence != "ACGT"
         or query.message.filter.range.top_k != 5
         or not query.message.filter.range.active
+        or query.message.tags != EXPECTED_TAGS
         or query.message.details is None
         or query.message.details.label != "nested"
     ):
         raise RuntimeError("server received an unexpected Query")
     result = api.Result.model_validate(
-        {"id": "q1", "payload": {"summary": "matched", "matches": 3}}
+        {
+            "id": "q1",
+            "tags": EXPECTED_TAGS,
+            "payload": {"summary": "matched", "matches": 3},
+        }
     )
     waiting = await query.session.send_result(result)
     await waiting.recv_close()
@@ -78,6 +84,7 @@ async def run_client(port: int) -> None:
         query = api.Query.model_validate(
             {
                 "id": "q1",
+                "tags": EXPECTED_TAGS,
                 "filter": {
                     "sequence": "ACGT",
                     "range": {"topK": 5, "active": True},
@@ -91,6 +98,7 @@ async def run_client(port: int) -> None:
             raise RuntimeError("client received Close before Result")
         if (
             result.message.id != "q1"
+            or result.message.tags != EXPECTED_TAGS
             or result.message.payload.summary != "matched"
             or result.message.payload.matches != 3
         ):
@@ -125,6 +133,7 @@ async def run_abnormal_client(port: int) -> None:
         query = api.Query.model_validate(
             {
                 "id": "q1",
+                "tags": EXPECTED_TAGS,
                 "filter": {
                     "sequence": "ACGT",
                     "range": {"topK": 5, "active": True},

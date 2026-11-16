@@ -58,6 +58,7 @@ class BoundServer:
 
 CASES = [
     CardinalityCase("1:1", "one_to_one", "one_to_one.rs", "one_to_one.py"),
+    CardinalityCase("1:1 string-list", "string_list", "string_list.rs", "string_list.py"),
     CardinalityCase("1:N", "one_to_many", "one_to_many.rs", "one_to_many.py"),
     CardinalityCase("N:1", "many_to_one", "many_to_one.rs", "many_to_one.py"),
     CardinalityCase("N:N", "many_to_many", "many_to_many.rs", "many_to_many.py"),
@@ -330,7 +331,8 @@ def main() -> int:
     except Exception as error:
         print(f"interop tests failed: {error}", file=sys.stderr)
         return 1
-    print("All 16 Query/Result cardinality and language combinations passed")
+    combination_count = len(CASES) * len(LANGUAGES) ** 2
+    print(f"All {combination_count} Query/Result interop combinations passed")
     return 0
 
 

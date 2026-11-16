@@ -51,8 +51,13 @@ func writeMessageStruct(out *bytes.Buffer, typeName string, fields []rustMessage
 
 func writeMessageField(out *bytes.Buffer, field rustMessageField) {
 	typ := field.RustType
-	if !field.Required {
+	optional := !field.Required && !field.DefaultEmptyList
+	if optional {
 		typ = "Option<" + typ + ">"
+	}
+	if field.DefaultEmptyList {
+		fmt.Fprintf(out, "        #[serde(rename = %s, default)]\n        pub %s: %s,\n", strconv.Quote(field.Name), field.RustName, typ)
+		return
 	}
 	if field.Required {
 		fmt.Fprintf(out, "        #[serde(rename = %s)]\n        pub %s: %s,\n", strconv.Quote(field.Name), field.RustName, typ)
@@ -76,14 +81,14 @@ func writeFieldValidation(out *bytes.Buffer, field rustMessageField) {
 	}
 	access := "self." + field.RustName
 	indentation := "            "
-	if !field.Required {
+	if !field.Required && !field.DefaultEmptyList {
 		fmt.Fprintf(out, "            if let Some(value) = %s.as_ref() {\n", access)
 		access = "value"
 		indentation = "                "
 	}
 	writeStringValidation(out, field, access, indentation)
 	writeIntegerValidation(out, field, access)
-	if !field.Required {
+	if !field.Required && !field.DefaultEmptyList {
 		out.WriteString("            }\n")
 	}
 }
@@ -96,10 +101,10 @@ func writeListFieldValidation(out *bytes.Buffer, field rustMessageField) {
 	if !item.RejectEmpty && item.Pattern == "" && item.MinLength == nil && item.MaxLength == nil {
 		return
 	}
-	values := "self." + field.RustName
+	values := "self." + field.RustName + ".iter()"
 	loopIndentation := "            "
 	itemIndentation := "                "
-	if !field.Required {
+	if !field.Required && !field.DefaultEmptyList {
 		values = "values"
 		fmt.Fprintf(out, "            if let Some(values) = self.%s.as_ref() {\n", field.RustName)
 		loopIndentation = "                "
@@ -108,7 +113,7 @@ func writeListFieldValidation(out *bytes.Buffer, field rustMessageField) {
 	fmt.Fprintf(out, "%sfor item in %s {\n", loopIndentation, values)
 	writeStringValidation(out, item, "item", itemIndentation)
 	fmt.Fprintf(out, "%s}\n", loopIndentation)
-	if !field.Required {
+	if !field.Required && !field.DefaultEmptyList {
 		out.WriteString("            }\n")
 	}
 }

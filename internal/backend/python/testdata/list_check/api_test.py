@@ -10,12 +10,12 @@ import generated as api
 
 
 class StringLists(unittest.TestCase):
-    def test_variable_length_lists_and_optional_absence(self) -> None:
+    def test_regular_list_default_and_optional_list_absence(self) -> None:
         empty = api.Query.model_validate({"tags": []})
         self.assertEqual(empty.tags, [])
         self.assertIsNone(empty.notes)
         absent = api.Query.model_validate({})
-        self.assertIsNone(absent.tags)
+        self.assertEqual(absent.tags, [])
         self.assertIsNone(absent.notes)
 
         populated = api.Query.model_validate({"tags": ["alpha", "beta"], "notes": []})

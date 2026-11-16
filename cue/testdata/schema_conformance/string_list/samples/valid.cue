@@ -6,3 +6,5 @@ sample: protocol.messages.Query & {
 }
 
 emptySample: protocol.messages.Query & {tags: []}
+
+absentSample: protocol.messages.Query & {}

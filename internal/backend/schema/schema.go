@@ -6,9 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"sort"
-	"strconv"
 
 	"cuelang.org/go/cue"
 	"cuelang.org/go/encoding/jsonschema"
@@ -29,7 +27,6 @@ const (
 	jsonMinimumKeyword              = "minimum"
 	jsonMaximumKeyword              = "maximum"
 	jsonNotKeyword                  = "not"
-	jsonAllOfKeyword                = "allOf"
 )
 
 type Kind string
@@ -49,17 +46,23 @@ type Message struct {
 }
 
 type Field struct {
-	Name        string
-	Kind        Kind
-	Required    bool
-	RejectEmpty bool
-	Pattern     string
-	MinLength   *int64
-	MaxLength   *int64
-	Minimum     *string
-	Maximum     *string
-	Fields      []Field
-	Items       *Field
+	Name             string
+	Kind             Kind
+	Required         bool
+	RejectEmpty      bool
+	Pattern          string
+	MinLength        *int64
+	MaxLength        *int64
+	Minimum          *string
+	Maximum          *string
+	Fields           []Field
+	Items            *Field
+	DefaultEmptyList bool
+}
+
+type cueFieldMetadata struct {
+	Value    cue.Value
+	Optional bool
 }
 
 type jsonNotConstraint struct {
@@ -106,7 +109,14 @@ func LowerMessage(ctx *cue.Context, message compiler.Message) (Message, error) {
 		return Message{}, err
 	}
 	resolving := map[string]bool{definition.RootName: true}
-	return lowerMessageFields(message.ID, object.Properties, object.Required, definition.Definitions, resolving)
+	return lowerMessageFields(
+		message.ID,
+		object.Properties,
+		object.Required,
+		definition.Definitions,
+		resolving,
+		message.Constraint,
+	)
 }
 
 func lowerMessageFields(
@@ -115,8 +125,13 @@ func lowerMessageFields(
 	requiredNames []string,
 	definitions map[string]json.RawMessage,
 	resolving map[string]bool,
+	scope cue.Value,
 ) (Message, error) {
 	result := Message{ID: id}
+	sourceFields, err := cueFieldMetadataInScope(scope)
+	if err != nil {
+		return Message{}, err
+	}
 	required := make(map[string]bool, len(requiredNames))
 	for _, name := range requiredNames {
 		required[name] = true
@@ -131,7 +146,14 @@ func lowerMessageFields(
 		if err != nil {
 			return Message{}, fmt.Errorf("field %q: %w", name, err)
 		}
-		field, err := lowerField(name, propertySchema, required[name], definitions, resolving)
+		field, err := lowerField(
+			name,
+			propertySchema,
+			required[name],
+			sourceFields[name],
+			definitions,
+			resolving,
+		)
 		if err != nil {
 			return Message{}, err
 		}
@@ -144,6 +166,7 @@ func lowerField(
 	name string,
 	rawSchema json.RawMessage,
 	required bool,
+	source cueFieldMetadata,
 	definitions map[string]json.RawMessage,
 	resolving map[string]bool,
 ) (Field, error) {
@@ -206,17 +229,34 @@ func lowerField(
 		if schema.AdditionalProperties != nil && *schema.AdditionalProperties {
 			return Field{}, fmt.Errorf("nested object field %q is open and is not supported yet", name)
 		}
-		nested, err := lowerMessageFields(name, schema.Properties, schema.Required, definitions, resolving)
+		nested, err := lowerMessageFields(
+			name,
+			schema.Properties,
+			schema.Required,
+			definitions,
+			resolving,
+			source.Value,
+		)
 		if err != nil {
 			return Field{}, err
 		}
 		field.Fields = nested.Fields
 	}
 	if field.Kind == List {
+		if !source.Value.Exists() {
+			return Field{}, fmt.Errorf("cannot determine the CUE list field semantics for %q", name)
+		}
 		if len(schema.Items) == 0 {
 			return Field{}, fmt.Errorf("list field %q must declare an item schema", name)
 		}
-		item, err := lowerField(name+"[]", schema.Items, true, definitions, resolving)
+		item, err := lowerField(
+			name+"[]",
+			schema.Items,
+			true,
+			cueFieldMetadata{},
+			definitions,
+			resolving,
+		)
 		if err != nil {
 			return Field{}, fmt.Errorf("list field %q item: %w", name, err)
 		}
@@ -224,8 +264,38 @@ func lowerField(
 			return Field{}, fmt.Errorf("list field %q only supports string items yet", name)
 		}
 		field.Items = &item
+		field.DefaultEmptyList = defaultEmptyList(source)
 	}
 	return field, nil
+}
+
+func cueFieldMetadataInScope(scope cue.Value) (map[string]cueFieldMetadata, error) {
+	if !scope.Exists() {
+		return map[string]cueFieldMetadata{}, nil
+	}
+	fields, err := scope.Fields(cue.Optional(true))
+	if err != nil {
+		return nil, fmt.Errorf("cannot inspect CUE message fields: %w", err)
+	}
+	metadata := make(map[string]cueFieldMetadata)
+	for fields.Next() {
+		metadata[fields.Selector().Unquoted()] = cueFieldMetadata{
+			Value: fields.Value(), Optional: fields.IsOptional(),
+		}
+	}
+	return metadata, nil
+}
+
+func defaultEmptyList(field cueFieldMetadata) bool {
+	if field.Optional || field.Value.Kind() != cue.ListKind {
+		return false
+	}
+	defaultValue, exists := field.Value.Default()
+	if !exists {
+		return false
+	}
+	items, err := defaultValue.List()
+	return err == nil && !items.Next()
 }
 
 func validateFieldConstraint(field *Field, minimum, maximum *json.Number, not *jsonNotConstraint) error {
@@ -283,109 +353,4 @@ func rejectUnsupportedKeywords(raw json.RawMessage, allowed map[string]struct{},
 		}
 	}
 	return nil
-}
-
-func flattenSchema(raw json.RawMessage) (json.RawMessage, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, err
-	}
-	allOf, hasAllOf := fields[jsonAllOfKeyword]
-	delete(fields, jsonAllOfKeyword)
-	if hasAllOf {
-		if err := mergeAllOf(fields, allOf); err != nil {
-			return nil, err
-		}
-	}
-	return json.Marshal(fields)
-}
-
-func mergeAllOf(fields map[string]json.RawMessage, allOf json.RawMessage) error {
-	var parts []json.RawMessage
-	if err := json.Unmarshal(allOf, &parts); err != nil {
-		return fmt.Errorf("allOf must be an array: %w", err)
-	}
-	for _, part := range parts {
-		flattened, err := flattenSchema(part)
-		if err != nil {
-			return err
-		}
-		if err := mergeSchemaPart(fields, flattened); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func mergeSchemaPart(fields map[string]json.RawMessage, rawPart json.RawMessage) error {
-	var partFields map[string]json.RawMessage
-	if err := json.Unmarshal(rawPart, &partFields); err != nil {
-		return err
-	}
-	for key, value := range partFields {
-		current, exists := fields[key]
-		if !exists || bytes.Equal(current, value) {
-			fields[key] = value
-			continue
-		}
-		merged, err := mergeConstraint(key, current, value)
-		if err != nil {
-			return err
-		}
-		fields[key] = merged
-	}
-	return nil
-}
-
-func mergeConstraint(key string, current, next json.RawMessage) (json.RawMessage, error) {
-	switch key {
-	case jsonTypeKeyword:
-		return mergeTypes(current, next)
-	case jsonMinimumKeyword, jsonMaximumKeyword:
-		return mergeBounds(key, current, next)
-	case jsonMinLengthKeyword, jsonMaxLengthKeyword:
-		return mergeLengths(key, current, next)
-	default:
-		return nil, fmt.Errorf("multiple incompatible JSON Schema %q constraints are unsupported", key)
-	}
-}
-
-func mergeTypes(current, next json.RawMessage) (json.RawMessage, error) {
-	var left, right string
-	_ = json.Unmarshal(current, &left)
-	_ = json.Unmarshal(next, &right)
-	if Kind(left) == Number && Kind(right) == Integer || Kind(left) == Integer && Kind(right) == Number {
-		return json.RawMessage(strconv.Quote(string(Integer))), nil
-	}
-	if left == right {
-		return current, nil
-	}
-	return nil, fmt.Errorf("incompatible JSON Schema types %q and %q", left, right)
-}
-
-func mergeBounds(key string, current, next json.RawMessage) (json.RawMessage, error) {
-	var left, right big.Rat
-	if _, ok := left.SetString(string(current)); !ok {
-		return nil, fmt.Errorf("invalid numeric JSON Schema bound %s", current)
-	}
-	if _, ok := right.SetString(string(next)); !ok {
-		return nil, fmt.Errorf("invalid numeric JSON Schema bound %s", next)
-	}
-	comparison := left.Cmp(&right)
-	if key == jsonMinimumKeyword && comparison >= 0 || key == jsonMaximumKeyword && comparison <= 0 {
-		return current, nil
-	}
-	return next, nil
-}
-
-func mergeLengths(key string, current, next json.RawMessage) (json.RawMessage, error) {
-	left, leftErr := strconv.ParseInt(string(current), 10, 64)
-	right, rightErr := strconv.ParseInt(string(next), 10, 64)
-	if leftErr != nil || rightErr != nil {
-		return nil, fmt.Errorf("invalid JSON Schema length constraint")
-	}
-	if key == jsonMinLengthKeyword && left >= right || key == jsonMaxLengthKeyword && left <= right {
-		return current, nil
-	}
-	return next, nil
 }

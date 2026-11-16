@@ -18,20 +18,21 @@ type rustMessage struct {
 }
 
 type rustMessageField struct {
-	Name        string
-	Kind        schema.Kind
-	RustName    string
-	RustType    string
-	TypeName    string
-	Required    bool
-	RejectEmpty bool
-	Pattern     string
-	MinLength   *int64
-	MaxLength   *int64
-	MinInt      *int64
-	MaxInt      *int64
-	Fields      []rustMessageField
-	Items       *rustMessageField
+	Name             string
+	Kind             schema.Kind
+	RustName         string
+	RustType         string
+	TypeName         string
+	Required         bool
+	RejectEmpty      bool
+	Pattern          string
+	MinLength        *int64
+	MaxLength        *int64
+	MinInt           *int64
+	MaxInt           *int64
+	Fields           []rustMessageField
+	Items            *rustMessageField
+	DefaultEmptyList bool
 }
 
 type rustFieldLowering struct {
@@ -71,6 +72,7 @@ func parseRustField(field schema.Field) (rustMessageField, error) {
 		Required: field.Required, RejectEmpty: field.RejectEmpty, Pattern: field.Pattern,
 		MinLength: field.MinLength, MaxLength: field.MaxLength,
 		MinInt: lowered.MinInt, MaxInt: lowered.MaxInt,
+		DefaultEmptyList: field.DefaultEmptyList,
 	}
 	for _, child := range field.Fields {
 		loweredChild, err := parseRustField(child)

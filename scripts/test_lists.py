@@ -58,6 +58,23 @@ def check_cue_oracle(environment: dict[str, str]) -> None:
         environment=environment,
     )
     del valid
+    defaulted = run(
+        [
+            cue,
+            "export",
+            "-e",
+            "absentSample",
+            protocol,
+            str(FIXTURE / "samples/valid.cue"),
+        ],
+        "exporting a missing regular list field with CUE",
+        cwd=CUE_ROOT,
+        environment=environment,
+    )
+    if '"tags": []' not in defaulted.stdout or '"notes"' in defaulted.stdout:
+        raise RuntimeError(
+            f"CUE list defaults or optional omission differ from expectation:\n{defaulted.stdout}"
+        )
     invalid = subprocess.run(
         [cue, "vet", "-c=false", protocol, str(FIXTURE / "samples/invalid.cue")],
         cwd=CUE_ROOT,

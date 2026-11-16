@@ -54,7 +54,7 @@ func writeModel(out *bytes.Buffer, messageID, className, parentPath string, fiel
 		}
 	}
 	for _, field := range fields {
-		if !field.Required {
+		if !field.Required && !field.DefaultEmptyList {
 			fieldName := names.fieldNames[messageID][fieldPath(parentPath, field.Name)]
 			writeOptionalFieldValidator(out, field, fieldName)
 		}
@@ -69,9 +69,13 @@ func writeMessageField(out *bytes.Buffer, messageID string, field schema.Field, 
 	if err != nil {
 		return err
 	}
-	if !field.Required {
+	optional := !field.Required && !field.DefaultEmptyList
+	if optional {
 		lowered.Type += " | None"
 		lowered.Arguments = append([]string{"default=None"}, lowered.Arguments...)
+	}
+	if field.DefaultEmptyList {
+		lowered.Arguments = append([]string{"default_factory=list"}, lowered.Arguments...)
 	}
 	lowered.Arguments = append([]string{"alias=" + strconv.Quote(field.Name)}, lowered.Arguments...)
 	fmt.Fprintf(out, "    %s: %s = Field(%s)\n", fieldName, lowered.Type, join(lowered.Arguments, ", "))
